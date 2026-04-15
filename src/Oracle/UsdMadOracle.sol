@@ -11,6 +11,9 @@ contract UsdMadOracle {
         owner = msg.sender;
     }
 
+    /*
+     * The price should be written *1e8, for decimals to be counted!
+     */
     function updatePrice(uint256 _price) external {
         if (msg.sender != owner) {
             revert UsdMadOracle__NotAuthorizedToUpdateThePrice();

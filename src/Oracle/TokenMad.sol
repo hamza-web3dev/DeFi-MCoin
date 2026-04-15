@@ -24,6 +24,6 @@ contract TokenMad {
         (, int256 priceInUsd, , , ) = priceFeed.staleCheckLatestRoundData();
         uint256 convertionRate = usdMadOracle.getPrice();
 
-        return priceInUsd * int256(convertionRate);
+        return (priceInUsd * int256(convertionRate)) / 1e8;
     }
 }
