@@ -7,8 +7,9 @@ import {
 } from "@chainlink/contracts/src/v0.8/shared/interfaces/AggregatorV3Interface.sol";
 
 library OracleLib {
-
     error OracleLib__StalePrice();
+    error OracleLib__InvalidPrice();
+    error OracleLib__IncompleteRound();
 
     uint256 public constant TIMEOUT = 3 hours;
 
@@ -23,6 +24,12 @@ library OracleLib {
             uint80 answeredInRound
         ) = priceFeed.latestRoundData();
 
+        if (answer <= 0) revert OracleLib__InvalidPrice();
+
+        if (updatedAt == 0 || answeredInRound < roundId) {
+            revert OracleLib__IncompleteRound();
+        }
+
         uint256 secondsSince = block.timestamp - updatedAt;
 
         if (secondsSince > TIMEOUT) {
@@ -30,6 +37,5 @@ library OracleLib {
         }
 
         return (roundId, answer, startedAt, updatedAt, answeredInRound);
-        
     }
 }
