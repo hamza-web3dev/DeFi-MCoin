@@ -43,7 +43,7 @@ contract MCEngine is ReentrancyGuard {
     /////////////////////
     uint256 private constant ADDITIONAL_FEED_PRECISION = 1e10; // Chainlink price feeds have 8 decimals, we want to convert it to 18 decimals to be consistent with the rest of the system
     uint256 private constant PRECISION = 1e18; // 18 decimals of precision for all calculations
-    uint256 private constant LIQUIDATION_THRESHOLD = 50; // If the value of the collateral falls below 200% of the minted DSC, the position can be liquidated
+    uint256 private constant LIQUIDATION_THRESHOLD = 50; // If the value of the collateral falls below 200% of the minted MC, the position can be liquidated
     uint256 private constant MIN_HEALTH_FACTOR = 1e18; // A health factor of 1 means the position is at the liquidation threshold
     uint256 private constant LIQUIDATION_BONUS = 10; // If a position is liquidated, the liquidator receives a 10% bonus on the collateral they receive
     uint256 private constant LIQUIDATION_PRECISION = 100;
@@ -51,13 +51,13 @@ contract MCEngine is ReentrancyGuard {
     mapping(address token => address priceFeed) private s_priceFeeds; // Mapping of collateral token addresses to their corresponding price feed addresses
     mapping(address user => mapping(address token => uint256 amount))
         private s_collateralDeposited; // Mapping of user addresses to their collateral deposits (token address => amount)
-    mapping(address user => uint256 amountDscMinted) private s_dscMinted; // Mapping of user addresses to the amount of DSC tokens they have minted
+    mapping(address user => uint256 amountMcMinted) private s_mcMinted; // Mapping of user addresses to the amount of MC tokens they have minted
 
     TokenMad private tokenMad; // Instance of the TokenMad contract for price conversions
 
     address[] private s_collateralTokens; // Array of allowed collateral token addresses
 
-    MCoin private immutable i_mc; // Instance of the DecentralizedStableCoin contract
+    MCoin private immutable i_mc; // Instance of the moroccan DecentralizedStableCoin contract
 
     ///////////////
     // Events    //
@@ -74,6 +74,15 @@ contract MCEngine is ReentrancyGuard {
         address indexed token,
         uint256 amount
     );
+    event MCMinted(
+        address indexed mintedFrom,
+        uint256 amount
+    );
+    event MCBurned(
+        address indexed burnedFrom,
+        uint256 amount
+    );
+    event liquidated(address indexed collateral, address indexed liquidator, address indexed user, uint256 debtToCover);
 
     ///////////////
     // Modifiers //
@@ -101,11 +110,9 @@ contract MCEngine is ReentrancyGuard {
         address[] memory tokenAddresses,
         address[] memory priceFeedAddresses,
         TokenMad _tokenMad,
-        address dscAddress
+        address mcAddress
     ) {
-        if (
-            tokenAddresses.length != priceFeedAddresses.length
-        ) {
+        if (tokenAddresses.length != priceFeedAddresses.length) {
             revert MCEngine__TokenAddressesAndPriceFeedAddressesMustBeSameLength();
         }
 
@@ -113,7 +120,7 @@ contract MCEngine is ReentrancyGuard {
             s_priceFeeds[tokenAddresses[i]] = priceFeedAddresses[i];
             s_collateralTokens.push(tokenAddresses[i]);
         }
-        i_mc = MCoin(dscAddress);
+        i_mc = MCoin(mcAddress);
         tokenMad = _tokenMad;
     }
 
@@ -136,59 +143,45 @@ contract MCEngine is ReentrancyGuard {
         isAllowedToken(tokenCollateralAddress)
         nonReentrant
     {
-        s_collateralDeposited[msg.sender][
-            tokenCollateralAddress
-        ] += amountCollateral;
-        emit CollateralDeposited(
-            msg.sender,
-            tokenCollateralAddress,
-            amountCollateral
-        );
-        bool success = IERC20(tokenCollateralAddress).transferFrom(
-            msg.sender,
-            address(this),
-            amountCollateral
-        );
-        if (!success) {
-            revert MCEngine__TransferFailed();
-        }
+        _depositCollateral(tokenCollateralAddress, amountCollateral);
     }
 
     /*
      * @notice follows CEI pattern (Checks, Effects, Interactions) to prevent reentrancy attacks
-     * @notice Mints DSC tokens based on the collateral deposited by the user
-     * @param amountDscToMint The amount of DSC tokens to mint
+     * @notice Mints MC tokens based on the collateral deposited by the user
+     * @param amountMcToMint The amount of MC tokens to mint
      */
-    function mintDsc(
-        uint256 amountDscToMint
-    ) public moreThanZero(amountDscToMint) nonReentrant {
-        s_dscMinted[msg.sender] += amountDscToMint;
-        _revertIfHealthFactorIsBroken(msg.sender);
-        bool minted = i_mc.mint(msg.sender, amountDscToMint);
-        if (!minted) {
-            revert MCEngine__MintFailed();
-        }
+    function mintMc(
+        uint256 amountMcToMint
+    ) public moreThanZero(amountMcToMint) nonReentrant {
+        _mintMc(amountMcToMint);
     }
 
     /*
-     * @notice This function allows users to deposit collateral and mint DSC in a single transaction. It follows the CEI pattern (Checks, Effects, Interactions) to prevent reentrancy attacks.
+     * @notice This function allows users to deposit collateral and mint MC in a single transaction. It follows the CEI pattern (Checks, Effects, Interactions) to prevent reentrancy attacks.
      * @param tokenCollateralAddress The address of the collateral token
      * @param amountCollateral The amount of collateral to deposit
-     * @param amountDscToMint The amount of DSC tokens to mint
+     * @param amountMcToMint The amount of MC tokens to mint
      */
-    function depositCollateralAndMintDsc(
+    function depositCollateralAndMintMc(
         address tokenCollateralAddress,
         uint256 amountCollateral,
-        uint256 amountDscToMint
-    ) external {
-        depositCollateral(tokenCollateralAddress, amountCollateral);
-        mintDsc(amountDscToMint);
+        uint256 amountMcToMint
+    )
+        external
+        moreThanZero(amountMcToMint)
+        moreThanZero(amountCollateral)
+        isAllowedToken(tokenCollateralAddress)
+        nonReentrant
+    {
+        _depositCollateral(tokenCollateralAddress, amountCollateral);
+        _mintMc(amountMcToMint);
     }
 
-    function burnDsc(
-        uint256 amountDscToBurn
-    ) public moreThanZero(amountDscToBurn) nonReentrant {
-        _burnDsc(amountDscToBurn, msg.sender, msg.sender);
+    function burnMc(
+        uint256 amountMcToBurn
+    ) public moreThanZero(amountMcToBurn) nonReentrant {
+        _burnMc(amountMcToBurn, msg.sender, msg.sender);
     }
 
     /*
@@ -211,17 +204,17 @@ contract MCEngine is ReentrancyGuard {
     }
 
     /*
-     * @notice This function allows users to burn DSC and redeem collateral in a single transaction. It follows the CEI pattern (Checks, Effects, Interactions) to prevent reentrancy attacks.
-     * @param amountDscToBurn The amount of DSC tokens to burn
+     * @notice This function allows users to burn MC and redeem collateral in a single transaction. It follows the CEI pattern (Checks, Effects, Interactions) to prevent reentrancy attacks.
+     * @param amountMcToBurn The amount of MC tokens to burn
      * @param tokenCollateralAddress The address of the collateral token
      * @param amountCollateral The amount of collateral to redeem
      */
-    function redeemCollateralForDsc(
-        uint256 amountDscToBurn,
+    function redeemCollateralForMc(
+        uint256 amountMcToBurn,
         address tokenCollateralAddress,
         uint256 amountCollateral
     ) external {
-        burnDsc(amountDscToBurn);
+        burnMc(amountMcToBurn);
         redeemCollateral(tokenCollateralAddress, amountCollateral);
     }
 
@@ -229,7 +222,7 @@ contract MCEngine is ReentrancyGuard {
      * @notice This function allows users to liquidate undercollateralized positions. It follows the CEI pattern (Checks, Effects, Interactions) to prevent reentrancy attacks.
      * @param collateral The address of the collateral token
      * @param user The address of the user to liquidate
-     * @param amount The amount of DSC to burn in order to liquidate a portion of the user's collateral
+     * @param amount The amount of MC tokens to burn in order to liquidate a portion of the user's collateral
      */
     function liquidate(
         address collateral,
@@ -255,34 +248,70 @@ contract MCEngine is ReentrancyGuard {
             user,
             msg.sender
         );
-        _burnDsc(debtToCover, user, msg.sender);
+        _burnMc(debtToCover, user, msg.sender);
 
         uint256 endingUserHealthFactor = _healthFactor(user);
         if (endingUserHealthFactor <= startingUserHealthFactor) {
             revert MCEngine__HealthFactorNotImproved();
         }
         _revertIfHealthFactorIsBroken(msg.sender);
+        emit liquidated(collateral, msg.sender, user, debtToCover);
     }
 
     ///////////////////////////////////////
     // Private & Internal View Functions //
     ///////////////////////////////////////
 
-    function _burnDsc(
-        uint256 amountDscToBurn,
-        address onBehalfOf,
-        address dscFrom
+    function _depositCollateral(
+        address tokenCollateralAddress,
+        uint256 amountCollateral
     ) private {
-        s_dscMinted[onBehalfOf] -= amountDscToBurn;
-        bool success = i_mc.transferFrom(
-            dscFrom,
+        s_collateralDeposited[msg.sender][
+            tokenCollateralAddress
+        ] += amountCollateral;
+        
+        bool success = IERC20(tokenCollateralAddress).transferFrom(
+            msg.sender,
             address(this),
-            amountDscToBurn
+            amountCollateral
         );
         if (!success) {
             revert MCEngine__TransferFailed();
         }
-        i_mc.burn(amountDscToBurn);
+        emit CollateralDeposited(
+            msg.sender,
+            tokenCollateralAddress,
+            amountCollateral
+        );
+    }
+
+    function _mintMc(uint256 amountMcToMint) private {
+        s_mcMinted[msg.sender] += amountMcToMint;
+        _revertIfHealthFactorIsBroken(msg.sender);
+        bool minted = i_mc.mint(msg.sender, amountMcToMint);
+        if (!minted) {
+            revert MCEngine__MintFailed();
+        }
+        emit MCMinted(msg.sender, amountMcToMint);
+
+    }
+
+    function _burnMc(
+        uint256 amountMcToBurn,
+        address onBehalfOf,
+        address mcFrom
+    ) private {
+        s_mcMinted[onBehalfOf] -= amountMcToBurn;
+        bool success = i_mc.transferFrom(
+            mcFrom,
+            address(this),
+            amountMcToBurn
+        );
+        if (!success) {
+            revert MCEngine__TransferFailed();
+        }
+        i_mc.burn(amountMcToBurn);
+        emit MCBurned(onBehalfOf, amountMcToBurn);
     }
 
     function _redeemCollateral(
@@ -292,12 +321,7 @@ contract MCEngine is ReentrancyGuard {
         address to
     ) private {
         s_collateralDeposited[from][tokenCollateralAddress] -= amountCollateral;
-        emit CollateralRedeemed(
-            from,
-            to,
-            tokenCollateralAddress,
-            amountCollateral
-        );
+        
         bool success = IERC20(tokenCollateralAddress).transfer(
             to,
             amountCollateral
@@ -305,10 +329,16 @@ contract MCEngine is ReentrancyGuard {
         if (!success) {
             revert MCEngine__TransferFailed();
         }
+        emit CollateralRedeemed(
+            from,
+            to,
+            tokenCollateralAddress,
+            amountCollateral
+        );
     }
 
     /* *
-     * @notice calculates the health factor of a user based on their collateral and minted DSC
+     * @notice calculates the health factor of a user based on their collateral and minted MC. The health factor is a measure of how close a user's position is to being undercollateralized and subject to liquidation. It is calculated as the ratio of the value of the user's collateral (adjusted for the liquidation threshold) to the amount of MC they have minted. A health factor above 1 means the user is safe, while a health factor below 1 means the user is undercollateralized and can be liquidated.
      * @param user The address of the user to calculate the health factor for
      * @return How close to liquidation the user is.
      * If the health factor is above 1, the user is safe. If it is below 1, the user is undercollateralized and can be liquidated.
@@ -318,24 +348,24 @@ contract MCEngine is ReentrancyGuard {
     )
         private
         view
-        returns (uint256 totalDscMinted, uint256 totalCollateralValueInMad)
+        returns (uint256 totalMcMinted, uint256 totalCollateralValueInMad)
     {
-        totalDscMinted = s_dscMinted[user];
+        totalMcMinted = s_mcMinted[user];
         totalCollateralValueInMad = getAccountCollateralValue(user);
     }
 
     function _healthFactor(address user) private view returns (uint256) {
         (
-            uint256 totalDscMinted,
+            uint256 totalMcMinted,
             uint256 totalCollateralValueInMad
         ) = _getAccountInformation(user);
 
-        if (totalDscMinted == 0) return type(uint256).max;
+        if (totalMcMinted == 0) return type(uint256).max;
 
         uint256 collateralAdjustedForThreshold = (totalCollateralValueInMad *
             LIQUIDATION_THRESHOLD) / LIQUIDATION_PRECISION;
 
-        return (collateralAdjustedForThreshold * PRECISION) / totalDscMinted;
+        return (collateralAdjustedForThreshold * PRECISION) / totalMcMinted;
     }
 
     function _revertIfHealthFactorIsBroken(address user) private view {
@@ -353,7 +383,9 @@ contract MCEngine is ReentrancyGuard {
         address token,
         uint256 madAmount
     ) public view returns (uint256) {
-        int256 price = tokenMad.getPrice(AggregatorV3Interface(s_priceFeeds[token]));
+        int256 price = tokenMad.getPrice(
+            AggregatorV3Interface(s_priceFeeds[token])
+        );
 
         return
             (madAmount * PRECISION) /
@@ -377,7 +409,9 @@ contract MCEngine is ReentrancyGuard {
         address token,
         uint256 amount
     ) public view returns (uint256) {
-        int256 price = tokenMad.getPrice(AggregatorV3Interface(s_priceFeeds[token]));
+        int256 price = tokenMad.getPrice(
+            AggregatorV3Interface(s_priceFeeds[token])
+        );
 
         return
             (uint256(price) * amount * ADDITIONAL_FEED_PRECISION) / PRECISION;
@@ -392,9 +426,9 @@ contract MCEngine is ReentrancyGuard {
     )
         external
         view
-        returns (uint256 totalDscMinted, uint256 totalCollateralValueInMad)
+        returns (uint256 totalMcMinted, uint256 totalCollateralValueInMad)
     {
-        (totalDscMinted, totalCollateralValueInMad) = _getAccountInformation(
+        (totalMcMinted, totalCollateralValueInMad) = _getAccountInformation(
             user
         );
     }
@@ -403,8 +437,8 @@ contract MCEngine is ReentrancyGuard {
         return _healthFactor(user);
     }
 
-    function getDscMinted(address user) public view returns (uint256) {
-        return s_dscMinted[user];
+    function getMcMinted(address user) public view returns (uint256) {
+        return s_mcMinted[user];
     }
 
     function getCollateralValue(
@@ -444,7 +478,7 @@ contract MCEngine is ReentrancyGuard {
         return s_priceFeeds[token];
     }
 
-    function getDsc() external view returns (address) {
+    function getMc() external view returns (address) {
         return address(i_mc);
     }
 }
