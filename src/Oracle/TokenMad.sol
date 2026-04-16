@@ -13,17 +13,15 @@ contract TokenMad {
 
     UsdMadOracle public usdMadOracle;
 
-    AggregatorV3Interface public priceFeed;
-
-    constructor(address _priceFeed, address _usdMadOracle) {
-        priceFeed = AggregatorV3Interface(_priceFeed);
-        usdMadOracle = UsdMadOracle(_usdMadOracle);
+    constructor(UsdMadOracle _usdMadOracle) {
+        usdMadOracle = _usdMadOracle;
     }
 
-    function getPrice() external view returns (int256) {
+    function getPrice(AggregatorV3Interface priceFeed) external view returns (int256) {
         (, int256 priceInUsd, , , ) = priceFeed.staleCheckLatestRoundData();
         uint256 convertionRate = usdMadOracle.getPrice();
 
         return (priceInUsd * int256(convertionRate)) / 1e8;
     }
+
 }

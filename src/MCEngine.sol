@@ -53,11 +53,11 @@ contract MCEngine is ReentrancyGuard {
         private s_collateralDeposited; // Mapping of user addresses to their collateral deposits (token address => amount)
     mapping(address user => uint256 amountDscMinted) private s_dscMinted; // Mapping of user addresses to the amount of DSC tokens they have minted
 
+    TokenMad private tokenMad; // Instance of the TokenMad contract for price conversions
+
     address[] private s_collateralTokens; // Array of allowed collateral token addresses
 
     MCoin private immutable i_mc; // Instance of the DecentralizedStableCoin contract
-
-    mapping(address token => TokenMad tokenMad) private s_tokenMads; // Mapping of collateral token addresses to their corresponding TokenMad instances
 
     ///////////////
     // Events    //
@@ -100,22 +100,21 @@ contract MCEngine is ReentrancyGuard {
     constructor(
         address[] memory tokenAddresses,
         address[] memory priceFeedAddresses,
-        TokenMad[] memory tokenMads,
+        TokenMad _tokenMad,
         address dscAddress
     ) {
         if (
-            tokenAddresses.length != priceFeedAddresses.length &&
-            tokenAddresses.length != tokenMads.length
+            tokenAddresses.length != priceFeedAddresses.length
         ) {
             revert MCEngine__TokenAddressesAndPriceFeedAddressesMustBeSameLength();
         }
 
         for (uint256 i = 0; i < tokenAddresses.length; i++) {
             s_priceFeeds[tokenAddresses[i]] = priceFeedAddresses[i];
-            s_tokenMads[tokenAddresses[i]] = tokenMads[i];
             s_collateralTokens.push(tokenAddresses[i]);
         }
         i_mc = MCoin(dscAddress);
+        tokenMad = _tokenMad;
     }
 
     ////////////////////////
@@ -354,8 +353,7 @@ contract MCEngine is ReentrancyGuard {
         address token,
         uint256 madAmount
     ) public view returns (uint256) {
-        TokenMad priceFeed = s_tokenMads[token];
-        int256 price = priceFeed.getPrice();
+        int256 price = tokenMad.getPrice(AggregatorV3Interface(s_priceFeeds[token]));
 
         return
             (madAmount * PRECISION) /
@@ -379,8 +377,7 @@ contract MCEngine is ReentrancyGuard {
         address token,
         uint256 amount
     ) public view returns (uint256) {
-        TokenMad priceFeed = s_tokenMads[token];
-        int256 price = priceFeed.getPrice();
+        int256 price = tokenMad.getPrice(AggregatorV3Interface(s_priceFeeds[token]));
 
         return
             (uint256(price) * amount * ADDITIONAL_FEED_PRECISION) / PRECISION;
