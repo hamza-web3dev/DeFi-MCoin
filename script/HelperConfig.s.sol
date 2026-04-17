@@ -5,7 +5,6 @@ pragma solidity ^0.8.33;
 import {Script} from "forge-std/Script.sol";
 import {MockV3Aggregator} from "@chainlink/contracts/src/v0.8/tests/MockV3Aggregator.sol";
 import {ERC20Mock} from "../test/mocks/ERC20Mock.sol";
-import {UsdMadOracle} from "../src/Oracle/UsdMadOracle.sol";
 
 contract HelperConfig is Script {
     struct NetworkConfig {
@@ -13,13 +12,16 @@ contract HelperConfig is Script {
         address wbtcUsdPriceFeed;
         address weth;
         address wbtc;
-        UsdMadOracle usdMadConverter;
+        address[] owners;
         uint256 deployerKey;
     }
 
-    uint256 public DEFAULT_ANVIL_KEY = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
+
+    // Standard Anvil Private Keys
+    uint256 public constant DEFAULT_ANVIL_KEY = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
+    uint256 public constant ANVIL_KEY_2 = 0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d;
+    uint256 public constant ANVIL_KEY_3 = 0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a;
     NetworkConfig public activeNetworkConfig;
-    UsdMadOracle public usdMad;
 
     constructor() {
         if (block.chainid == 11155111) {
@@ -28,17 +30,17 @@ contract HelperConfig is Script {
             activeNetworkConfig = getOrCreateAnvilConfig();
         }
 
-        usdMad = new UsdMadOracle();
-        usdMad.updatePrice(9.22*1e8); // 1 USD = 9.22 MAD
     }
 
     function getSepoliaEthConfig() public view returns (NetworkConfig memory) {
+        address[] memory sepoliaOwners = new address[](1);
+        sepoliaOwners[0] = vm.addr(vm.envUint("PRIVATE_KEY"));
         return NetworkConfig({
             wethUsdPriceFeed: 0x694AA1769357215DE4FAC081bf1f309aDC325306,
             wbtcUsdPriceFeed: 0x1b44F3514812d835EB1BDB0acB33d3fA3351Ee43,
             weth: 0xdd13E55209Fd76AfE204dBda4007C227904f0a81,
             wbtc: 0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063,
-            usdMadConverter: usdMad,
+            owners: sepoliaOwners,
             deployerKey: vm.envUint("PRIVATE_KEY")
         });
     }
@@ -56,15 +58,32 @@ contract HelperConfig is Script {
         ERC20Mock wbtcMock = new ERC20Mock("WBTC", "WBTC", msg.sender, 1000e8);
         vm.stopBroadcast();
 
+        address[] memory anvilOwners = new address[](3);
+        anvilOwners[0] = vm.addr(DEFAULT_ANVIL_KEY);
+        anvilOwners[1] = vm.addr(ANVIL_KEY_2);
+        anvilOwners[2] = vm.addr(ANVIL_KEY_3);
+
         activeNetworkConfig = NetworkConfig({
             wethUsdPriceFeed: address(mockWethUsdPriceFeed),
             wbtcUsdPriceFeed: address(mockWbtcUsdPriceFeed),
             weth: address(wethMock),
             wbtc: address(wbtcMock),
-            usdMadConverter: usdMad,
+            owners: anvilOwners,
             deployerKey: DEFAULT_ANVIL_KEY
         });
 
+        return activeNetworkConfig;
+    }
+
+    function getOwners() public view returns (address[] memory) {
+        return activeNetworkConfig.owners;
+    }
+
+    function getDeployerKey() public view returns (uint256) {
+        return activeNetworkConfig.deployerKey;
+    }
+
+    function getActiveNetworkConfig() public view returns (NetworkConfig memory) {
         return activeNetworkConfig;
     }
 }

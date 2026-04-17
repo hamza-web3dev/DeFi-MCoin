@@ -7,34 +7,30 @@ import {MCoin} from "../src/MCoin.sol";
 import {MCEngine} from "../src/MCEngine.sol";
 import {HelperConfig} from "./HelperConfig.s.sol";
 import {TokenMad} from "../src/Oracle/TokenMad.sol";
+import {DeployUsdMadOracle} from "./DeployUsdMadOracle.s.sol";
 import {UsdMadOracle} from "../src/Oracle/UsdMadOracle.sol";
 
 contract DeployMC is Script {
     address[] public tokenAddresses;
     address[] public priceFeedAddresses;
     TokenMad public tokenMad;
+    DeployUsdMadOracle usdMadOracleDeployer;
+    UsdMadOracle public usdMad;
 
-    function run()
-        external
-        returns (MCoin, MCEngine, HelperConfig)
-    {
+    function run() external returns (MCoin, MCEngine, HelperConfig) {
         HelperConfig helperConfig = new HelperConfig();
-        (
-            address wethUsdPriceFeed,
-            address wbtcUsdPriceFeed,
-            address weth,
-            address wbtc,
-            UsdMadOracle usdMad,
-            uint256 deployerKey
-        ) = helperConfig.activeNetworkConfig();
-        tokenAddresses.push(weth);
-        tokenAddresses.push(wbtc);
-        priceFeedAddresses.push(wethUsdPriceFeed);
-        priceFeedAddresses.push(wbtcUsdPriceFeed);
+        HelperConfig.NetworkConfig memory config = helperConfig
+            .getActiveNetworkConfig();
+        tokenAddresses.push(config.weth);
+        tokenAddresses.push(config.wbtc);
+        priceFeedAddresses.push(config.wethUsdPriceFeed);
+        priceFeedAddresses.push(config.wbtcUsdPriceFeed);
 
+        usdMadOracleDeployer = new DeployUsdMadOracle();
+        (usdMad, ) = usdMadOracleDeployer.run();
+
+        vm.startBroadcast(config.deployerKey);
         tokenMad = new TokenMad(usdMad);
-
-        vm.startBroadcast(deployerKey);
         MCoin mc = new MCoin();
         MCEngine mcEngine = new MCEngine(
             tokenAddresses,
