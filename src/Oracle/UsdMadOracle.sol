@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
+import {console} from "forge-std/console.sol";
+
 contract UsdMadOracle {
     /*//////////////////////////////////////////////////////////////
                                 ERRORS
@@ -93,10 +95,10 @@ contract UsdMadOracle {
         if (_owners.length == 0) revert UsdMadOracle__InvalidOwners();
 
         for (uint256 i = 0; i < _owners.length; i++) {
-            isOwner[_owners[i]] = true;
             if (_owners[i] == address(0)) revert UsdMadOracle__InvalidAddress();
             if (isOwner[_owners[i]]) revert UsdMadOracle__DuplicateOwner();
             else owners.push(_owners[i]);
+            isOwner[_owners[i]] = true;
         }
         requiredApprovals = uint256(owners.length / 2) + 1; // Majority approval
         currentEpoch = 0;
@@ -267,5 +269,10 @@ contract UsdMadOracle {
 
     function getPriceProposalsCount() external view returns (uint256) {
         return priceProposals.length;
+    }
+
+    function getPriceProposal(uint256 _proposalId) external view returns (PriceProposal memory) {
+        if (_proposalId >= priceProposals.length) revert UsdMadOracle__InvalidId();
+        return priceProposals[_proposalId];
     }
 }
